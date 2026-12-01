@@ -11,6 +11,16 @@ export async function getDistricts() {
   }
 }
 
+export async function getDistrictBoundaries() {
+  try {
+    const response = await fetch(new URL("../data/gujarat_district_boundaries.geojson", import.meta.url));
+    if (!response.ok) throw new Error(`Request failed (${response.status}).`);
+    return await response.json();
+  } catch (error) {
+    throw new Error("Could not load Gujarat district boundaries.", { cause: error });
+  }
+}
+
 export async function getWells() {
   try {
     wellsPromise ??= fetch(new URL("../data/wells_meta.json", import.meta.url))

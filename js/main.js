@@ -1,5 +1,5 @@
 import { breakSeriesGaps, calculateExtraRechargeNeeded, calculateHeadroom, calculateReductionNeeded, classifyStage, criticalYearStatusKey, linearRegression, predictYearForDepth, stageOfExtraction, trendMessageKey, yearsToThreshold } from "./model.js";
-import { getDistricts, getWells, getWellSeries } from "./dataSource.js";
+import { getDistrictBoundaries, getDistricts, getWells, getWellSeries } from "./dataSource.js";
 import { translate } from "./i18n.js";
 
 const languageSelect = document.querySelector("#language-select");
@@ -8,6 +8,8 @@ const growthSlider = document.querySelector("#growth-slider");
 const dataError = document.querySelector("#data-error");
 let language = ["en", "gu", "hi"].includes(readStorage("language")) ? readStorage("language") : "en";
 let districts = [];
+let districtBoundaries = null;
+let districtBoundariesError = false;
 let wells = [];
 let wellsError = null;
 let selectedDistrict = null;
@@ -18,6 +20,11 @@ let wellTrendError = false;
 let wellChart;
 let wellRequestId = 0;
 let chart;
+let stationMap;
+let stationMapLayer;
+let districtBoundaryLayer;
+let districtBoundaryLabelLayer;
+const stationMarkers = new Map();
 let sortKey = "stage";
 let sortDirection = -1;
 
@@ -212,6 +219,257 @@ function renderDataSummary() {
   document.querySelector("#summary-source-note").textContent = text("summarySourceNote")
     .replace("{years}", assessmentYears)
     .replace("{count}", formatNumber(wells.length, 0));
+}
+
+function renderFirstVisitPanel() {
+  const panel = document.querySelector("#first-visit-panel");
+  const button = document.querySelector("#first-visit-button");
+  panel.hidden = Boolean(selectedDistrict) || !districts.length;
+  if (panel.hidden) return;
+  const highest = districts
+    .map((district) => ({ district, stage: stageFor(district) }))
+    .filter(({ stage }) => stage !== null)
+    .reduce((best, entry) => !best || entry.stage > best.stage ? entry : best, null);
+  button.hidden = !highest;
+  if (highest) {
+    button.textContent = text("firstVisitButton").replace("{district}", districtName(highest.district));
+    button.onclick = () => selectDistrict(highest.district.district);
+  }
+}
+
+function stationCoordinates(well) {
+  if (well.latitude === null || well.latitude === "" || well.longitude === null || well.longitude === "") return null;
+  const latitude = Number(well.latitude);
+  const longitude = Number(well.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  return { latitude, longitude };
+}
+
+function stationMarkerIcon(well) {
+  const classes = ["station-map-marker", well.verified === true ? "station-map-marker--verified" : "station-map-marker--inferred"];
+  if (selectedDistrict?.district === well.district) classes.push("station-map-marker--selected");
+  return L.divIcon({
+    className: "station-map-icon",
+    html: `<span class="${classes.join(" ")}"></span>`,
+    iconSize: [16, 16],
+    iconAnchor: [8, 8]
+  });
+}
+
+function stationPopupContent(well) {
+  const container = document.createElement("div");
+  container.className = "station-map-popup";
+  const title = document.createElement("strong");
+  title.textContent = well.label || well.station_code;
+  container.append(title);
+
+  const district = districts.find((entry) => entry.district === well.district);
+  const details = [
+    [text("districtSelectLabel"), district ? districtName(district) : well.district],
+    [text("stationCode"), well.station_code],
+    [text("stationMapCoordinates"), stationCoordinates(well)
+      ? text("stationMapCoordinateValue")
+        .replace("{lat}", formatNumber(Number(well.latitude), 4))
+        .replace("{lon}", formatNumber(Number(well.longitude), 4))
+      : text("notAvailable")],
+    [text("stationMapMatchStatus"), text(well.verified === true ? "verifiedBadge" : "stationMapInferredLegend")]
+  ];
+  details.forEach(([label, value]) => {
+    const line = document.createElement("p");
+    const labelElement = document.createElement("strong");
+    labelElement.textContent = `${label}: `;
+    line.append(labelElement, document.createTextNode(value));
+    container.append(line);
+  });
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = text("stationMapOpenStation");
+  button.addEventListener("click", () => {
+    selectDistrict(well.district, well.station_code);
+    document.querySelector("#district-dashboard").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  container.append(button);
+  return container;
+}
+
+function stationTooltipContent(well) {
+  const district = districts.find((entry) => entry.district === well.district);
+  const tooltip = document.createElement("span");
+  tooltip.textContent = [
+    well.label || well.station_code,
+    district ? districtName(district) : well.district
+  ].join(" · ");
+  return tooltip;
+}
+
+function districtBoundaryStyle(feature) {
+  const isSelected = selectedDistrict?.district === feature.properties.district;
+  return {
+    color: isSelected ? "#145e55" : "#276b70",
+    weight: isSelected ? 2.5 : 1,
+    opacity: 0.9,
+    fillColor: isSelected ? "#4cae91" : "#78bcb4",
+    fillOpacity: isSelected ? 0.16 : 0.025
+  };
+}
+
+function districtLabelContent(districtNameValue) {
+  const label = document.createElement("span");
+  label.textContent = districtNameValue;
+  return label;
+}
+
+function updateDistrictBoundaryLabels() {
+  if (!districtBoundaryLayer || !districtBoundaryLabelLayer) return;
+  districtBoundaryLabelLayer.clearLayers();
+  districtBoundaryLayer.eachLayer((layer) => {
+    const district = districts.find(({ district: name }) => name === layer.feature.properties.district);
+    if (!district) return;
+    const icon = L.divIcon({
+      className: "district-boundary-label",
+      html: districtLabelContent(districtName(district)),
+      iconSize: null,
+      iconAnchor: [0, 0]
+    });
+    districtBoundaryLabelLayer.addLayer(L.marker(layer.getBounds().getCenter(), {
+      pane: "districtLabelPane",
+      icon,
+      interactive: false,
+      keyboard: false
+    }));
+  });
+}
+
+function updateDistrictBoundaryLabelVisibility() {
+  if (!stationMap || !districtBoundaryLabelLayer) return;
+  const shouldShow = stationMap.getZoom() >= 8;
+  const isShown = stationMap.hasLayer(districtBoundaryLabelLayer);
+  if (shouldShow && !isShown) stationMap.addLayer(districtBoundaryLabelLayer);
+  else if (!shouldShow && isShown) stationMap.removeLayer(districtBoundaryLabelLayer);
+}
+
+function stationMapFallback(messageKey) {
+  const mapElement = document.querySelector("#station-map");
+  const fallback = document.querySelector("#station-map-fallback");
+  mapElement.hidden = true;
+  fallback.dataset.i18n = messageKey;
+  fallback.textContent = text(messageKey);
+  fallback.hidden = false;
+}
+
+function renderStationMap(refreshPopups = false) {
+  const mapElement = document.querySelector("#station-map");
+  const fallback = document.querySelector("#station-map-fallback");
+  const status = document.querySelector("#station-map-status");
+  mapElement.setAttribute("aria-label", text("stationMapAccessibleLabel"));
+  document.querySelector("#station-map-legend").setAttribute("aria-label", text("stationMapLegendLabel"));
+
+  if (wellsError) {
+    status.hidden = true;
+    stationMapFallback("stationMapDataError");
+    return;
+  }
+  if (!wells.length) {
+    status.hidden = true;
+    stationMapFallback("stationMapNoStations");
+    return;
+  }
+  if (typeof L === "undefined" || typeof L.markerClusterGroup !== "function") {
+    status.hidden = true;
+    stationMapFallback("stationMapLibraryError");
+    return;
+  }
+
+  const locatedWells = wells.map((well) => ({ well, coordinates: stationCoordinates(well) }))
+    .filter(({ coordinates }) => coordinates);
+  if (!locatedWells.length) {
+    status.hidden = true;
+    stationMapFallback("stationMapNoCoordinates");
+    return;
+  }
+
+  mapElement.hidden = false;
+  fallback.hidden = true;
+  status.hidden = false;
+  if (!stationMap) {
+    stationMap = L.map(mapElement, { scrollWheelZoom: false }).setView([22.5, 71.5], 6);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(stationMap);
+    const districtLabelPane = stationMap.createPane("districtLabelPane");
+    districtLabelPane.style.zIndex = "590";
+    stationMap.on("zoomend", updateDistrictBoundaryLabelVisibility);
+    if (districtBoundaries) {
+      districtBoundaryLabelLayer = L.layerGroup();
+      districtBoundaryLayer = L.geoJSON(districtBoundaries, {
+        style: districtBoundaryStyle,
+        onEachFeature: (feature, layer) => {
+          const district = districts.find(({ district: name }) => name === feature.properties.district);
+          if (!district) return;
+          layer.on("click", () => selectDistrict(district.district));
+        }
+      }).addTo(stationMap);
+      updateDistrictBoundaryLabels();
+    }
+    stationMapLayer = L.markerClusterGroup({
+      chunkedLoading: true,
+      maxClusterRadius: 45,
+      showCoverageOnHover: false
+    }).addTo(stationMap);
+    stationMapLayer.on("clustermouseover", (event) => {
+      const cluster = event.layer;
+      const tooltip = document.createElement("span");
+      tooltip.textContent = text("stationMapClusterHover").replace("{count}", formatNumber(cluster.getChildCount(), 0));
+      if (cluster.getTooltip()) cluster.setTooltipContent(tooltip);
+      else cluster.bindTooltip(tooltip, { direction: "top", offset: [0, -10], className: "station-map-tooltip" });
+      cluster.openTooltip();
+    });
+    stationMapLayer.on("clustermouseout", (event) => event.layer.closeTooltip());
+
+    const bounds = [];
+    locatedWells.forEach(({ well, coordinates }) => {
+      const marker = L.marker([coordinates.latitude, coordinates.longitude], {
+        alt: `${well.label || well.station_code}, ${well.district}`,
+        icon: stationMarkerIcon(well),
+        riseOnHover: true,
+        title: `${well.label || well.station_code} (${well.district})`
+      });
+      marker.bindPopup(stationPopupContent(well));
+      marker.bindTooltip(stationTooltipContent(well), {
+        direction: "top",
+        offset: [0, -8],
+        className: "station-map-tooltip"
+      });
+      stationMapLayer.addLayer(marker);
+      stationMarkers.set(well.station_code, { marker, well });
+      bounds.push([coordinates.latitude, coordinates.longitude]);
+    });
+    const mapBounds = L.latLngBounds(bounds);
+    if (districtBoundaryLayer) mapBounds.extend(districtBoundaryLayer.getBounds());
+    stationMap.fitBounds(mapBounds, { padding: [20, 20], maxZoom: 7 });
+  } else {
+    if (districtBoundaryLayer) districtBoundaryLayer.setStyle(districtBoundaryStyle);
+    updateDistrictBoundaryLabels();
+    stationMarkers.forEach(({ marker, well }) => {
+      marker.setIcon(stationMarkerIcon(well));
+      if (refreshPopups) {
+        marker.setPopupContent(stationPopupContent(well));
+        marker.setTooltipContent(stationTooltipContent(well));
+      }
+    });
+    stationMap.invalidateSize();
+  }
+
+  const verifiedCount = locatedWells.filter(({ well }) => well.verified === true).length;
+  const inferredCount = locatedWells.length - verifiedCount;
+  status.textContent = text("stationMapStatus")
+    .replace("{total}", formatNumber(locatedWells.length, 0))
+    .replace("{verified}", formatNumber(verifiedCount, 0))
+    .replace("{inferred}", formatNumber(inferredCount, 0))
+    .replace("{missing}", formatNumber(wells.length - locatedWells.length, 0))
+    + (districtBoundariesError ? ` ${text("stationMapBoundaryError")}` : "");
 }
 
 async function loadWellTrendRows() {
@@ -584,7 +842,9 @@ function applyTranslations() {
   if (districts.length) populateDistrictSelect();
   renderDistrictTable();
   renderChart();
+  if (stationMap) renderStationMap(true);
   renderDataSummary();
+  renderFirstVisitPanel();
   renderWhatItWouldTake();
   if (selectedDistrict) {
     renderSelectedDistrict();
@@ -608,7 +868,7 @@ function renderSelectedDistrict() {
   categoryBadge.className = `category-badge ${categoryClass(category)}`;
   const hasMissingValue = [district.rainfall_mm, district.extractableResource, district.extraction].some((value) => value === null || value === undefined);
   document.querySelector("#no-data-note").hidden = !hasMissingValue;
-  document.querySelector("#source-line").textContent = text("sourceLine").replace("{year}", district.assessmentYear);
+  document.querySelector("#assessment-source-year").textContent = district.assessmentYear;
   renderScenario();
   renderWhatItWouldTake();
 }
@@ -787,6 +1047,8 @@ function selectDistrict(name, stationCode = null) {
   selectedDistrict = district;
   districtSelect.value = district.district;
   writeStorage("district", district.district);
+  renderFirstVisitPanel();
+  if (stationMap) renderStationMap();
   renderSelectedDistrict();
   loadWellForDistrict(district, stationCode);
   renderDistrictTable();
@@ -797,6 +1059,7 @@ function renderDistricts() {
   populateDistrictSelect();
   renderDistrictTable();
   renderChart();
+  renderStationMap();
   if (selectedDistrict) {
     renderSelectedDistrict();
     loadWellForDistrict(selectedDistrict);
@@ -834,12 +1097,19 @@ async function startDashboard() {
   try {
     districts = await getDistricts();
     try {
+      districtBoundaries = await getDistrictBoundaries();
+    } catch (error) {
+      console.error(error);
+      districtBoundariesError = true;
+    }
+    try {
       wells = await getWells();
     } catch (error) {
       wellsError = error;
     }
     const savedDistrict = readStorage("district");
     selectedDistrict = districts.find((district) => district.district === savedDistrict) ?? null;
+    renderFirstVisitPanel();
     renderDistricts();
     try {
       await loadWellTrendRows();

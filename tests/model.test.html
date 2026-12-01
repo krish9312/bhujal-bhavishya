@@ -16,13 +16,14 @@
   <script type="module">
     import { breakSeriesGaps, calculateExtraRechargeNeeded, calculateHeadroom, calculateReductionNeeded, classifyStage, criticalYearStatusKey, linearRegression, predictYearForDepth, stageOfExtraction, trendMessageKey, yearsToThreshold } from "../js/model.js";
     import { translations } from "../js/i18n.js";
-    import { getDistricts, getWells } from "../js/dataSource.js";
+    import { getDistrictBoundaries, getDistricts, getWells } from "../js/dataSource.js";
     const results = document.querySelector("#test-results");
     const checks = [];
     const near = (actual, expected, tolerance = 0.01) => Math.abs(actual - expected) <= tolerance;
     function check(name, condition) { checks.push({ name, passed: Boolean(condition) }); }
 
     const districts = await getDistricts();
+    const boundaries = await getDistrictBoundaries();
     const wells = await getWells();
     const porbandar = districts.find(({ district }) => district === "Porbandar");
     const sabarkantha = districts.find(({ district }) => district === "Sabarkantha");
@@ -31,6 +32,9 @@
     const sabarkanthaStage = stageOfExtraction(sabarkantha.extraction, sabarkantha.extractableResource);
     check("Assessment districts load", districts.length === 34);
     const assessmentDistricts = districts.filter(({ rainfall_mm, extractableResource, extraction }) => rainfall_mm !== null || extractableResource !== null || extraction !== null);
+    const boundaryDistricts = new Set(boundaries.features.map(({ properties }) => properties.district));
+    check("District boundaries cover every geographic assessment district", assessmentDistricts.filter(({ district }) => district !== "Rann and Kutch").every(({ district }) => boundaryDistricts.has(district)) && boundaries.features.length === boundaryDistricts.size);
+    check("District boundary data contains polygon geometries", boundaries.features.every(({ geometry }) => geometry && ["Polygon", "MultiPolygon"].includes(geometry.type)));
     const wellDistricts = new Set(wells.map(({ district }) => district));
     check("Monitoring wells cover every district with assessment data", assessmentDistricts.every(({ district }) => wellDistricts.has(district)));
     check("Multiple stations are available for at least one district", wells.length > wellDistricts.size && wells.some((well) => wells.some((other) => other.district === well.district && other.station_code !== well.station_code)));
@@ -80,7 +84,7 @@
     check("Non-negative flat slope with a weak fit has no reliable critical-year key", criticalYearStatusKey(0.05, 0.02, false) === "noReliableTrend");
     check("Positive trend with an adequate fit can show a year", criticalYearStatusKey(1.69, 0.51, false) === null && near(predictYearForDepth(1.69, 10 - 1.69 * 2020, 10), 2020, 0.1));
     check("Critical-depth and trend guidance is translated", ["wellDistrictCaveat", "criticalDepthLabel", "criticalDepthAssumption", "criticalDepthPlaceholder", "invalidCriticalDepth", "criticalDepthReached", "alreadyReachedYear", "firstObservedBeyondDepth", "raiseCriticalDepthHint", "criticalDepthLine", "criticalYearLabel", "limitationCriticalAssumption", "limitationForecast", "howWellDifference", "howLimitCriticalDepth"].every((key) => translations.en[key] && translations.gu[key] && translations.hi[key]));
-    check("Summary, calculator and explanation strings are translated", ["dataSummaryTitle", "summaryDistrictCoverage", "summaryHighestStage", "summaryDeepening", "summaryMoreWells", "wellSelectLabel", "summaryNoClearTrendMost", "whatItTakesTitle", "calculatorNote", "howItWorksTitle", "howStageMeaning"].every((key) => translations.en[key] && translations.gu[key] && translations.hi[key]));
+    check("Dashboard copy is translated", ["dataSummaryTitle", "summaryDistrictCoverage", "summaryHighestStage", "summaryDeepening", "summaryMoreWells", "wellSelectLabel", "summaryNoClearTrendMost", "whatItTakesTitle", "calculatorNote", "howItWorksTitle", "howStageMeaning", "firstVisitTitle", "firstVisitDescription", "firstVisitButton", "sourceLinePrefix", "cgwbSourceLabel", "indiaWrisSourceLabel", "assessmentYearLabel", "stationMatchTitle", "stationMatchMethod", "stationLookupLink", "stationScanLink", "stationMapTitle", "stationMapDescription", "stationMapBoundaryNote", "stationMapBoundarySource", "stationMapBoundaryLicense", "stationMapBoundaryLegend", "stationMapBoundaryError", "stationMapInferredLegend", "stationMapClusterHover", "stationMapLegendLabel", "stationMapAccessibleLabel", "stationMapStatus", "stationMapDataError", "stationMapNoStations", "stationMapLibraryError", "stationMapNoCoordinates", "stationMapCoordinateValue", "stationMapOpenStation"].every((key) => translations.en[key] && translations.gu[key] && translations.hi[key]));
     check("Hindi has a translation for every English UI key", Object.keys(translations.en).every((key) => Boolean(translations.hi[key])));
     check("English, Gujarati and Hindi include the Hindi language label", translations.en.hindiLanguage === "Hindi" && translations.gu.hindiLanguage === "હિન્દી" && translations.hi.hindiLanguage === "हिन्दी");
     check("Hindi includes district names", translations.hi.districtPorbandar === "पोरबंदर" && translations.hi.districtRannAndKutch);

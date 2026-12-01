@@ -9,8 +9,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500&family=Noto+Sans+Gujarati:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   <link rel="stylesheet" href="css/style.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js" integrity="sha384-b0GXujLkk9eYYSmcSfoyZbfyElGAQnDyY0skCHSG6w3JgTMFnz11ggrTAr7seu9f" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script type="module" src="js/main.js"></script>
 </head>
 <body>
@@ -47,6 +52,14 @@
       <label class="field district-picker" for="district-select"><span data-i18n="districtSelectLabel">District</span><select id="district-select"><option value="" data-i18n="selectDistrict">Select a district</option></select></label>
     </section>
 
+    <section class="first-visit-panel" id="first-visit-panel" aria-labelledby="first-visit-title" hidden>
+      <div>
+        <h2 id="first-visit-title" data-i18n="firstVisitTitle">Start with a district snapshot</h2>
+        <p data-i18n="firstVisitDescription">Choose a district to see its assessment, monitoring-well trend, and scenario tools. You can also explore the chart and table below.</p>
+      </div>
+      <button type="button" id="first-visit-button"></button>
+    </section>
+
     <p class="form-error data-error" id="data-error" role="alert" hidden></p>
     <section class="district-dashboard" id="district-dashboard" hidden aria-live="polite">
       <div class="assessment-heading"><div><p class="section-kicker" data-i18n="assessmentKicker">CGWB ASSESSMENT</p><h2 id="selected-district-name">—</h2></div><span class="assessment-year" id="assessment-year">—</span></div>
@@ -59,7 +72,15 @@
       </div>
       <p class="unit-note" data-i18n="hamDefinition">ham = hectare-metre = 10,000 m3</p>
       <p class="stage-formula" data-i18n="stageFormula">Stage of extraction = extraction / extractable resource x 100</p>
-      <p class="source-line" id="source-line">—</p>
+      <p class="source-line" id="source-line">
+        <span data-i18n="sourceLinePrefix">Sources:</span>
+        <a href="https://cgwb.gov.in/" target="_blank" rel="noopener noreferrer" data-i18n="cgwbSourceLabel">CGWB</a>
+        <span aria-hidden="true"> · </span>
+        <a href="https://indiawris.gov.in/wris/" target="_blank" rel="noopener noreferrer" data-i18n="indiaWrisSourceLabel">India-WRIS</a>
+        <span aria-hidden="true"> · </span>
+        <span data-i18n="assessmentYearLabel">Assessment year:</span>
+        <span id="assessment-source-year">—</span>
+      </p>
     </section>
 
     <section class="well-panel" id="well-panel" aria-labelledby="well-title" hidden>
@@ -79,7 +100,7 @@
           <div><dt data-i18n="aquiferType">Aquifer type</dt><dd id="well-aquifer">—</dd></div>
           <div><dt data-i18n="wellDepth">Well depth</dt><dd id="well-depth">—</dd></div>
           <div><dt data-i18n="dataRange">Data range</dt><dd id="well-range">—</dd></div>
-          <div><dt data-i18n="wellSource">Source</dt><dd data-i18n="wellSourceValue">CGWB via India-WRIS</dd></div>
+          <div><dt data-i18n="wellSource">Source</dt><dd><a href="https://indiawris.gov.in/wris/" target="_blank" rel="noopener noreferrer" data-i18n="wellSourceValue">CGWB via India-WRIS</a></dd></div>
         </dl>
         <div class="well-controls">
           <div class="well-control-group">
@@ -144,6 +165,22 @@
       </section>
     </div>
 
+    <section class="station-map-panel" aria-labelledby="station-map-title">
+      <div class="section-heading">
+        <div><p class="section-kicker" data-i18n="stationMapKicker">MONITORING STATIONS</p><h2 id="station-map-title" data-i18n="stationMapTitle">Monitoring station map</h2></div>
+      </div>
+      <p class="station-map-note" data-i18n="stationMapDescription">At this zoom, stations are grouped into clusters. Hover a cluster to see its count, then click it or use + to zoom in. When individual markers appear, hover one to see station details; click it for more. Stations are not district averages.</p>
+      <p class="station-map-boundary-note"><span data-i18n="stationMapBoundaryNote">Reference boundaries (2021) for Gujarat’s 33 geographic districts. The combined “Rann and Kutch” assessment row is not a separate district. Names appear as you zoom in; click a district to select it. Boundaries are for orientation, not assessment data.</span> <a href="https://geonode.pathwaysdata.com/layers/geonode:IND_ADM2" target="_blank" rel="noopener noreferrer" data-i18n="stationMapBoundarySource">Source: geoBoundaries / lgdirectory.gov.in.</a> <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener noreferrer" data-i18n="stationMapBoundaryLicense">ODbL 1.0 license.</a></p>
+      <div class="station-map-legend" id="station-map-legend" aria-label="Station match status">
+        <span><i class="station-map-legend-marker station-map-marker--verified" aria-hidden="true"></i><span data-i18n="verifiedBadge">Verified</span></span>
+        <span><i class="station-map-legend-marker station-map-marker--inferred" aria-hidden="true"></i><span data-i18n="stationMapInferredLegend">Inferred district match</span></span>
+        <span><i class="station-map-boundary-swatch" aria-hidden="true"></i><span data-i18n="stationMapBoundaryLegend">District boundaries</span></span>
+      </div>
+      <p class="station-map-status" id="station-map-status" role="status" aria-live="polite"></p>
+      <p class="station-map-fallback" id="station-map-fallback" role="alert" hidden></p>
+      <div id="station-map" class="station-map" role="region" aria-label="Interactive map of monitoring stations"></div>
+    </section>
+
     <section class="read-care-panel" aria-labelledby="read-care-title">
       <div class="section-heading"><div><p class="section-kicker" data-i18n="careKicker">INTERPRET WITH CARE</p><h2 id="read-care-title" data-i18n="readCareTitle">Read with care</h2></div></div>
       <ul class="read-care-list"><li data-i18n="careDistrictAverages">These are district-level averages and can hide stressed talukas.</li><li data-i18n="careScenario">The scenario assumes extraction grows at a constant rate and extractable resource stays the same.</li><li data-i18n="careAssessment">This is a CGWB assessment for the stated year and may have changed since.</li><li data-i18n="careRainfall">Rainfall is the figure reported in the same assessment table.</li></ul>
@@ -159,6 +196,13 @@
         <li data-i18n="howTrendMeaning"></li>
         <li data-i18n="howScenarioMeaning"></li>
       </ol>
+      <details class="station-match-method">
+        <summary data-i18n="stationMatchTitle">How are station-to-district matches assigned?</summary>
+        <p data-i18n="stationMatchMethod"></p>
+        <a href="data/station_districts.json" target="_blank" rel="noopener noreferrer" data-i18n="stationLookupLink">View the station lookup</a>
+        <span aria-hidden="true"> · </span>
+        <a href="scripts/find_stations.py" target="_blank" rel="noopener noreferrer" data-i18n="stationScanLink">Inspect the station scan</a>
+      </details>
       <div class="how-limitations"><h3 data-i18n="whatSiteCanTellTitle">What this site can and cannot tell you</h3>
         <ul><li data-i18n="howLimitOneWell"></li><li data-i18n="howLimitScenario"></li><li data-i18n="howLimitCriticalDepth"></li><li data-i18n="howLimitDistrictAverage"></li></ul>
       </div>
