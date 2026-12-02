@@ -760,7 +760,6 @@ async function loadWellForDistrict(district, stationCode = null) {
     document.querySelector("#well-label").textContent = well.label;
     document.querySelector("#well-station-code").textContent = well.station_code;
     document.querySelector("#well-verified").hidden = well.verified !== true;
-    document.querySelector("#well-unverified").hidden = well.verified !== false;
     document.querySelector("#well-range").textContent = `${well.first_year}–${well.last_year}`;
 
     const criticalInput = document.querySelector("#critical-depth");
@@ -1089,6 +1088,9 @@ languageSelect.addEventListener("change", () => {
   language = languageSelect.value;
   writeStorage("language", language);
   applyTranslations();
+});
+document.querySelector("#download-pdf-button").addEventListener("click", () => {
+  window.print();
 });
 
 async function startDashboard() {

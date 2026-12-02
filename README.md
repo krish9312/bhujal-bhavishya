@@ -10,6 +10,8 @@ Open `tests/model.test.html` through the same Live Server address to run the bro
 
 ## Dashboard summaries and planning tools
 
+The **Save as PDF** button opens the browser print dialog for the currently selected district. Choose “Save as PDF” in that dialog to export an A4 report containing the assessment, monitoring-well trend, extraction scenario, target-stage options, sources, and limitations. The report uses the browser’s local language and print settings; no PDF package or backend is required.
+
 The “What the data says” summary is calculated from `data/districts.json`, `data/wells_meta.json`, and `data/wells_annual.csv`. Well trend summaries use the observations from 2012 onward, or the station's first available year when that is later. District assessment stages and monitoring-station water-level readings are different measures: station readings are not a district average or extraction rate. Inferred station-to-district matches are marked unverified.
 
 The “What it would take” calculator shows two separate ways to reach the selected stage:
