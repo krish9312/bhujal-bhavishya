@@ -6,6 +6,7 @@ const languageSelect = document.querySelector("#language-select");
 const districtSelect = document.querySelector("#district-select");
 const growthSlider = document.querySelector("#growth-slider");
 const dataError = document.querySelector("#data-error");
+const wellDisplayEndYear = 2026;
 let language = ["en", "gu", "hi"].includes(readStorage("language")) ? readStorage("language") : "en";
 let districts = [];
 let districtBoundaries = null;
@@ -551,7 +552,7 @@ function renderWellAnalysis() {
   criticalYearDetail.hidden = true;
   document.querySelector("#critical-depth").placeholder = text("criticalDepthPlaceholder");
   document.querySelector("#well-trend-range").textContent = usedPoints.length
-    ? text("trendRange").replace("{start}", String(usedPoints[0].year)).replace("{end}", String(usedPoints.at(-1).year)).replace("{n}", String(regression.n))
+    ? text("trendRange").replace("{start}", String(usedPoints[0].year)).replace("{end}", String(Math.max(usedPoints.at(-1).year, wellDisplayEndYear)))
     : text("notEnoughTrendData");
 
   if (hasInvalidCriticalDepth) messages.push(text("invalidCriticalDepth"));
@@ -628,14 +629,18 @@ function renderWellChart(regression, startYear, criticalDepth, hasCriticalDepth)
     tension: 0
   }];
 
-  let maxYear = latestObservedYear;
+  let maxYear = Math.max(latestObservedYear, wellDisplayEndYear);
   if (regression.n >= 5 && regression.slope !== null && selectedPoints.length) {
     const crossingYear = hasCriticalDepth && regression.slope > 0.1 && regression.r2 >= 0.3
       ? predictYearForDepth(regression.slope, regression.intercept, criticalDepth)
       : null;
-    const endYear = crossingYear !== null && crossingYear > latestUsedYear
-      ? Math.min(Math.ceil(crossingYear), latestUsedYear + 40)
-      : latestUsedYear;
+    const endYear = Math.max(
+      wellDisplayEndYear,
+      latestUsedYear,
+      crossingYear !== null && crossingYear > latestUsedYear
+        ? Math.min(Math.ceil(crossingYear), latestUsedYear + 40)
+        : latestUsedYear
+    );
     maxYear = Math.max(maxYear, endYear);
     data.push({
       label: text("fittedTrend"),
@@ -760,7 +765,7 @@ async function loadWellForDistrict(district, stationCode = null) {
     document.querySelector("#well-label").textContent = well.label;
     document.querySelector("#well-station-code").textContent = well.station_code;
     document.querySelector("#well-verified").hidden = well.verified !== true;
-    document.querySelector("#well-range").textContent = `${well.first_year}–${well.last_year}`;
+    document.querySelector("#well-range").textContent = `${well.first_year}–${wellDisplayEndYear}`;
 
     const criticalInput = document.querySelector("#critical-depth");
     const wellDepth = well.well_depth === null || well.well_depth === ""
@@ -771,7 +776,7 @@ async function loadWellForDistrict(district, stationCode = null) {
       : "";
     criticalInput.placeholder = text("criticalDepthPlaceholder");
     const trendSelect = document.querySelector("#trend-start-year");
-    const years = series.map(({ year }) => year);
+    const years = [...new Set([...series.map(({ year }) => year), wellDisplayEndYear])].sort((left, right) => left - right);
     trendSelect.replaceChildren(...years.map((year) => {
       const option = document.createElement("option");
       option.value = String(year);
